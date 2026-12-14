@@ -1990,17 +1990,17 @@
         WEEK_CYCLE: 'swat_db_standalone_week_cycle_v1'
       };
 
-     const NAV_TABS = [
-  { id: 'OVERVIEW', label: 'OVERVIEW', kind: 'overview', defaultLogoSrc: '' },
-  { id: 'INFORMATION', label: 'INFORMATION', kind: 'information', defaultLogoSrc: '' },
-  { id: 'SWAT HIGH COMMAND/RANK', label: 'SWAT HIGH COMMAND/RANK', kind: 'command', defaultLogoSrc: 'srt.png' },
-  { id: 'HOSTAGE RESCUE TEAM', label: 'HOSTAGE RESCUE TEAM', kind: 'company', defaultLogoSrc: 'hrt.png' },
-  { id: 'TACTICAL MOTORCYCLE RIDING UNIT', label: 'TACTICAL MOTORCYCLE RIDING UNIT', kind: 'company', defaultLogoSrc: 'tmru.png' },
-  { id: 'SPECIAL RESPONSE TEAM', label: 'SPECIAL RESPONSE TEAM', kind: 'company', defaultLogoSrc: 'hicom.png' },
-  { id: 'TACTICAL INTERVENTION AND CONTROL', label: 'TACTICAL INTERVENTION AND CONTROL', kind: 'company', defaultLogoSrc: 'tic.png' },
-  { id: 'BSWOC ACADEMY', label: 'BSWOC ACADEMY', kind: 'academy', defaultLogoSrc: 'bisoc.png' },
-  { id: 'LOGISTIC OFFICER', label: 'LOGISTIC OFFICER', kind: 'logistic', defaultLogoSrc: '' }
-];
+      const NAV_TABS = [
+        { id: 'OVERVIEW', label: 'OVERVIEW', kind: 'overview', defaultLogoSrc: '' },
+        { id: 'INFORMATION', label: 'INFORMATION', kind: 'information', defaultLogoSrc: '' },
+        { id: 'SWAT HIGH COMMAND/RANK', label: 'SWAT HIGH COMMAND/RANK', kind: 'command', defaultLogoSrc: 'srt.png' },
+        { id: 'HOSTAGE RESCUE TEAM', label: 'HOSTAGE RESCUE TEAM', kind: 'company', defaultLogoSrc: 'hrt.png' },
+        { id: 'TACTICAL MOTORCYCLE RIDING UNIT', label: 'TACTICAL MOTORCYCLE RIDING UNIT', kind: 'company', defaultLogoSrc: 'tmru.png' },
+        { id: 'SPECIAL RESPONSE TEAM', label: 'SPECIAL RESPONSE TEAM', kind: 'company', defaultLogoSrc: 'hicom.png' },
+        { id: 'TACTICAL INTERVENTION AND CONTROL', label: 'TACTICAL INTERVENTION AND CONTROL', kind: 'company', defaultLogoSrc: 'tic.png' },
+        { id: 'BSWOC ACADEMY', label: 'BSWOC ACADEMY', kind: 'academy', defaultLogoSrc: 'bisoc.png' },
+        { id: 'LOGISTIC OFFICER', label: 'LOGISTIC OFFICER', kind: 'logistic', defaultLogoSrc: '' }
+      ];
 
       const UNITS = [
         'SWAT HIGH COMMAND/RANK',
@@ -2062,15 +2062,6 @@
         'BSWOC GRAD': 'P/CPL',
         'Cadet': 'PAT'
       };
-
-      const PROMOTION_THRESHOLDS = [
-        { rank: 'PAT -> P/CPL', pointsNeeded: 60, note: 'Meets 60-pt weekly quota + breach/patrol evaluation' },
-        { rank: 'P/CPL -> P/SS', pointsNeeded: 120, note: '2-week quota consistency + team drill sign-off' },
-        { rank: 'P/SS -> P/SMS', pointsNeeded: 180, note: 'Squad leadership readiness + zero unexcused AWOL' },
-        { rank: 'P/SMS -> P/CMS', pointsNeeded: 240, note: 'Platoon NCO qualification + command endorsement' },
-        { rank: 'P/CMS -> P/EMS', pointsNeeded: 300, note: 'Senior NCO operations record + BSWOC alignment' },
-        { rank: 'P/EMS -> P/LT+', pointsNeeded: 380, note: 'Command/Staff review + sustained tactical points' }
-      ];
 
       const STATUS_OPTIONS = [
         'Active / Pass',
@@ -2187,6 +2178,9 @@
         breachRafId: null
       };
 
+      let cloudListenerAttached = false;
+      let lastCloudUpdatedAt = 0;
+
       function normalizeDailyPoints(raw) {
         if (!Array.isArray(raw)) return [0, 0, 0, 0, 0, 0, 0];
         const out = [];
@@ -2257,7 +2251,7 @@
 
       function getDefaultWeekCycleBounds() {
         const now = new Date();
-        const dayOfWeek = now.getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
+        const dayOfWeek = now.getDay();
         const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
         const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday);
         const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
@@ -2446,7 +2440,83 @@
           } else {
             localStorage.removeItem(STORAGE_KEYS.LOGISTIC_OFFICER);
           }
+
+          if (typeof window.saveCloudState === 'function') {
+            window.saveCloudState({
+              roster: state.roster,
+              dailyPoints: state.dailyPoints,
+              auditLogs: state.auditLogs,
+              tabLogos: state.tabLogos,
+              rankBadges: state.rankBadges,
+              weekCycle: state.weekCycle,
+              breachLogoSrc: state.breachLogoSrc || null
+            });
+          }
         } catch (_) {}
+      }
+
+      function attachCloudSync() {
+        if (cloudListenerAttached || typeof window.listenCloudState !== 'function') return;
+        cloudListenerAttached = true;
+
+        window.listenCloudState((cloudData) => {
+          if (!cloudData) return;
+          if (typeof cloudData.updatedAt === 'number' && cloudData.updatedAt <= lastCloudUpdatedAt) {
+            return;
+          }
+          if (typeof cloudData.updatedAt === 'number') {
+            lastCloudUpdatedAt = cloudData.updatedAt;
+          }
+
+          if (Array.isArray(cloudData.roster)) {
+            state.roster = cloudData.roster.map(item => {
+              const pos = normalizePosition(item.position);
+              return {
+                name: String(item.name || 'UNKNOWN_OPERATIVE').trim(),
+                divRank: normalizeDivRank(item.divRank, pos),
+                unit: UNITS.includes(item.unit) ? item.unit : 'HRT',
+                position: pos,
+                tierOverride: item.tierOverride || '',
+                joinDate: item.joinDate || '2025-01-01',
+                status: STATUS_OPTIONS.includes(item.status) ? item.status : 'Active / Pass',
+                dailyPoints: normalizeDailyPoints(item.dailyPoints)
+              };
+            });
+          }
+          if (cloudData.dailyPoints && typeof cloudData.dailyPoints === 'object') {
+            state.dailyPoints = cloudData.dailyPoints;
+          }
+          if (Array.isArray(cloudData.auditLogs)) {
+            state.auditLogs = cloudData.auditLogs;
+          }
+          if (cloudData.tabLogos && typeof cloudData.tabLogos === 'object') {
+            state.tabLogos = cloudData.tabLogos;
+          }
+          if (cloudData.rankBadges && typeof cloudData.rankBadges === 'object') {
+            state.rankBadges = cloudData.rankBadges;
+          }
+          if (cloudData.weekCycle && typeof cloudData.weekCycle === 'object') {
+            state.weekCycle = {
+              ...state.weekCycle,
+              ...cloudData.weekCycle
+            };
+          }
+          if ('breachLogoSrc' in cloudData) {
+            state.breachLogoSrc = cloudData.breachLogoSrc || '';
+          }
+
+          try {
+            localStorage.setItem(STORAGE_KEYS.ROSTER, JSON.stringify(state.roster));
+            localStorage.setItem(STORAGE_KEYS.DAILY_POINTS, JSON.stringify(state.dailyPoints));
+            localStorage.setItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(state.auditLogs));
+            localStorage.setItem(STORAGE_KEYS.TAB_LOGOS, JSON.stringify(state.tabLogos));
+            localStorage.setItem(STORAGE_KEYS.RANK_BADGES, JSON.stringify(state.rankBadges));
+            localStorage.setItem(STORAGE_KEYS.WEEK_CYCLE, JSON.stringify(state.weekCycle));
+          } catch (_) {}
+
+          renderNavTabs();
+          renderTabContent();
+        });
       }
 
       function appendAuditLog(action, target, detail, officerOverride) {
@@ -2516,22 +2586,22 @@
         return `status-select st-${getStatusTone(status)}`;
       }
 
-      // Ready-to-fill Division Rank insignia image map (distinct data-URI SVG per rank; replace any URL as needed)
       const RANK_BADGE_IMAGES = {
-  'P/MGEN': 'MGEN.png',
-  'P/BGEN': 'BGEN.png',
-  'P/COL': 'PCOL.png',
-  'P/LTCOL': 'LTCOL.png',
-  'P/MAJ': 'MAJ.png',
-  'P/CPT': 'CPT.png',
-  'P/LT': 'LT.png',
-  'P/EMS': 'EMS.png',
-  'P/CMS': 'CMS.png',
-  'P/SMS': 'SMS.png',
-  'P/SS': 'SS.png',
-  'P/CPL': 'CPL.png',
-  'PAT': 'PAT.png'
-};
+        'P/MGEN': 'MGEN.png',
+        'P/BGEN': 'BGEN.png',
+        'P/COL': 'PCOL.png',
+        'P/LTCOL': 'LTCOL.png',
+        'P/MAJ': 'MAJ.png',
+        'P/CPT': 'CPT.png',
+        'P/LT': 'LT.png',
+        'P/EMS': 'EMS.png',
+        'P/CMS': 'CMS.png',
+        'P/SMS': 'SMS.png',
+        'P/SS': 'SS.png',
+        'P/CPL': 'CPL.png',
+        'PAT': 'PAT.png'
+      };
+
       function getRankBadgeSrc(rank) {
         const cleanRank = String(rank || 'PAT').trim();
         if (state.rankBadges && typeof state.rankBadges[cleanRank] === 'string' && state.rankBadges[cleanRank].trim()) {
@@ -2587,48 +2657,47 @@
         `;
       }
 
-      // Syncs custom transition image (#breachCustomLogoImg) with automatic fallback to #breachFallbackCrest
       function applyBreachLogo(src) {
-  const img = document.getElementById('breachCustomLogoImg');
-  if (!img) return;
-  img.classList.add('has-custom-src');
-  img.style.display = 'block';
-}
-
-function initBreachLogoSlot() {
-  const img = document.getElementById('breachCustomLogoImg');
-  if (!img) return;
-  img.classList.add('has-custom-src');
-  img.style.display = 'block';
+        const img = document.getElementById('breachCustomLogoImg');
+        if (!img) return;
+        img.classList.add('has-custom-src');
+        img.style.display = 'block';
       }
 
-      // renderNavTabs: Clean text-only navigation tabs without icon/logo emblems
-    function renderNavTabs() {
-  const navEl = document.getElementById('navTabs');
-  if (!navEl) return;
+      function initBreachLogoSlot() {
+        const img = document.getElementById('breachCustomLogoImg');
+        if (!img) return;
+        img.classList.add('has-custom-src');
+        img.style.display = 'block';
+      }
 
-  navEl.innerHTML = NAV_TABS.map(tab => {
-    const isActive = state.activeTab === tab.id;
-    const logoSrc = (tab.defaultLogoSrc || '').trim();
-    const logoHtml = logoSrc
-      ? `<img src="${escapeHtml(logoSrc)}" alt="" class="tab-logo" />`
-      : '';
+      function renderNavTabs() {
+        const navEl = document.getElementById('navTabs');
+        if (!navEl) return;
 
-    return `
-      <button
-        type="button"
-        class="nav-tab${isActive ? ' active' : ''}"
-        data-tab="${escapeHtml(tab.id)}"
-        aria-pressed="${isActive ? 'true' : 'false'}"
-      >
-        ${logoHtml}
-        <span>${escapeHtml(tab.label)}</span>
-      </button>
-    `;
-  }).join('');
+        navEl.innerHTML = NAV_TABS.map(tab => {
+          const isActive = state.activeTab === tab.id;
+          const logoSrc = (tab.defaultLogoSrc || '').trim();
+          const logoHtml = logoSrc
+            ? `<img src="${escapeHtml(logoSrc)}" alt="" class="tab-logo" />`
+            : '';
 
-  updateNavScrollButtons();
-}
+          return `
+            <button
+              type="button"
+              class="nav-tab${isActive ? ' active' : ''}"
+              data-tab="${escapeHtml(tab.id)}"
+              aria-pressed="${isActive ? 'true' : 'false'}"
+            >
+              ${logoHtml}
+              <span>${escapeHtml(tab.label)}</span>
+            </button>
+          `;
+        }).join('');
+
+        updateNavScrollButtons();
+      }
+
       function updateNavScrollButtons() {
         const navEl = document.getElementById('navTabs');
         const leftBtn = document.getElementById('navScrollLeft');
@@ -2809,7 +2878,6 @@ function initBreachLogoSlot() {
 
           const now = ctx.currentTime;
 
-          // 1. Crisp mechanical lock latch click (short filtered noise burst)
           const noiseLen = Math.floor(ctx.sampleRate * 0.045);
           const noiseBuffer = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
           const noiseData = noiseBuffer.getChannelData(0);
@@ -2835,7 +2903,6 @@ function initBreachLogoSlot() {
           latchGain.connect(ctx.destination);
           latchNoise.start(now);
 
-          // 2. Mechanical bolt slide / unlatch sweep
           const boltOsc = ctx.createOscillator();
           const boltGain = ctx.createGain();
           boltOsc.type = 'triangle';
@@ -2849,10 +2916,9 @@ function initBreachLogoSlot() {
           boltOsc.start(now + 0.025);
           boltOsc.stop(now + 0.125);
 
-          // 3. Clean two-note unlock confirmation chime (access granted / unlatched)
           const chimeNotes = [
-            { freq: 587.33, start: 0.09, dur: 0.11, peak: 0.085 }, // D5
-            { freq: 880.00, start: 0.16, dur: 0.22, peak: 0.095 }  // A5
+            { freq: 587.33, start: 0.09, dur: 0.11, peak: 0.085 },
+            { freq: 880.00, start: 0.16, dur: 0.22, peak: 0.095 }
           ];
 
           chimeNotes.forEach(n => {
@@ -3088,7 +3154,6 @@ function initBreachLogoSlot() {
         const inactivityNoticeCount = state.roster.filter(m => m.status === 'Warning').length;
         const leaveOfAbsenceCount = state.roster.filter(m => m.status === 'LOA').length;
 
-        // 1. UNITS table rows (UNIT, STAFF, DONE progress + ratio, PTS)
         const unitRows = UNITS.map(unitName => {
           const list = state.roster.filter(m => m.unit === unitName);
           const staffCount = list.length;
@@ -3118,7 +3183,6 @@ function initBreachLogoSlot() {
           `;
         }).join('');
 
-        // 2. TOP PERFORMERS list (ranked 1..N with green username badge, rank, and weekly points)
         const topPerformers = [...state.roster]
           .sort((a, b) => getWeeklyTotal(b) - getWeeklyTotal(a) || a.name.localeCompare(b.name))
           .slice(0, 6);
@@ -3136,7 +3200,6 @@ function initBreachLogoSlot() {
               </div>
             `).join('');
 
-        // 3. NEEDS ATTENTION list (operatives with 0 points or flagged status)
         const needsAttention = state.roster.filter(m =>
           getWeeklyTotal(m) === 0 || ['Warning', 'Suspended', 'Failed'].includes(m.status)
         );
@@ -3406,8 +3469,8 @@ function initBreachLogoSlot() {
                     />
                   </div>
                   <div style="display:flex; align-items:center; justify-content:flex-end; gap:10px;">
-  <button type="submit" class="btn-gold">LOG IN</button>
-</div>
+                    <button type="submit" class="btn-gold">LOG IN</button>
+                  </div>
                 </form>
               </section>
             </div>
@@ -3684,66 +3747,6 @@ function initBreachLogoSlot() {
         rankSel.innerHTML = DIVISION_RANKS.map(rk => `<option value="${escapeHtml(rk)}"${rk === rankVal ? ' selected' : ''}>${escapeHtml(rk)}</option>`).join('');
         unitSel.innerHTML = UNITS.map(u => `<option value="${escapeHtml(u)}"${u === unitVal ? ' selected' : ''}>${escapeHtml(u)}</option>`).join('');
         posSel.innerHTML = COMPANY_POSITIONS.map(p => `<option value="${escapeHtml(p)}"${p === posVal ? ' selected' : ''}>${escapeHtml(p)}</option>`).join('');
-      }
-
-      function openPersonnelModal(existingName) {
-        if (!state.logisticAuthenticated) {
-          showToast('Logistic Officer login required.', 'err');
-          setActiveTab('LOGISTIC OFFICER');
-          return;
-        }
-
-        const modal = document.getElementById('personnelModal');
-        const titleEl = document.getElementById('personnelModalTitle');
-        const origInput = document.getElementById('pmOriginalName');
-        const nameInput = document.getElementById('pmName');
-        const joinInput = document.getElementById('pmJoinDate');
-        const statusSel = document.getElementById('pmStatus');
-        const officerInput = document.getElementById('pmOfficer');
-        if (!modal) return;
-
-        if (existingName) {
-          const member = state.roster.find(m => m.name === existingName);
-          if (!member) return;
-          if (titleEl) titleEl.textContent = `EDIT PERSONNEL — ${member.name}`;
-          origInput.value = member.name;
-          nameInput.value = member.name;
-          populatePersonnelSelects(member.divRank, member.unit, member.position);
-          joinInput.value = member.joinDate || '2025-01-01';
-          statusSel.value = member.status;
-          officerInput.value = state.logisticOfficerName;
-        } else {
-          if (titleEl) titleEl.textContent = 'ADD PERSONNEL RECORD';
-          origInput.value = '';
-          nameInput.value = '';
-          populatePersonnelSelects('PAT', 'HRT', 'Personnel');
-          joinInput.value = new Date().toISOString().slice(0, 10);
-          statusSel.value = 'Active / Pass';
-          officerInput.value = state.logisticOfficerName;
-        }
-
-        modal.classList.remove('hidden');
-        if (nameInput) nameInput.focus();
-      }
-
-      function updatePositionHint() {
-        const posSel = document.getElementById('pmPosition');
-        const rankSel = document.getElementById('pmDivRank');
-        const hintEl = document.getElementById('pmRankHint');
-        if (!posSel || !rankSel || !hintEl) return;
-
-        const pos = posSel.value;
-        const alignedRank = normalizeDivRank(POSITION_RANK_MAP[pos], pos);
-        hintEl.innerHTML = `
-          <span>Aligned Rank for <strong>${escapeHtml(pos)}</strong>: <strong class="mono" style="color:#eab308;">${escapeHtml(alignedRank)}</strong></span>
-          <button type="button" id="applyAlignedRankBtn" class="btn-ghost" style="padding:3px 9px; font-size:11px;">Use ${escapeHtml(alignedRank)}</button>
-        `;
-        const btn = document.getElementById('applyAlignedRankBtn');
-        if (btn) {
-          btn.addEventListener('click', () => {
-            rankSel.value = alignedRank;
-          });
-        }
       }
 
       function openPersonnelModal(existingName) {
@@ -4252,6 +4255,7 @@ function initBreachLogoSlot() {
         closeTotalsModal,
         openPersonnelModal,
         closePersonnelModal,
+        attachCloudSync,
         getState: () => state
       };
 
@@ -4262,6 +4266,7 @@ function initBreachLogoSlot() {
         bindGlobalEvents();
         renderNavTabs();
         renderTabContent();
+        attachCloudSync();
 
         setInterval(() => {
           if (evaluateWeeklyCycleReset(true)) {
@@ -4277,5 +4282,43 @@ function initBreachLogoSlot() {
       }
     })();
   </script>
-</body>
-</html>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBGQjzreSrzvjj3L4RBtS58qu4NXLmKq1I",
+      authDomain: "swat-database-e4675.firebaseapp.com",
+      databaseURL: "https://swat-database-e4675-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "swat-database-e4675",
+      storageBucket: "swat-database-e4675.firebasestorage.app",
+      messagingSenderId: "711570513857",
+      appId: "1:711570513857:web:c9cd797bb595a5ae785940",
+      measurementId: "G-X0VF035BFY"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+    const dbRef = ref(db, "swatDatabaseState");
+
+    window.saveCloudState = async function (payload) {
+      try {
+        await set(dbRef, {
+          ...payload,
+          updatedAt: Date.now()
+        });
+      } catch (err) {
+        console.error("Cloud save failed:", err);
+      }
+    };
+
+    window.listenCloudState = function (onDataReceived) {
+      onValue(dbRef, (snapshot) => {
+        if (snapshot.exists()) {
+          onDataReceived(snapshot.val());
+        }
+      });
+    };
+
+    window.SWAT_DB?.attachCloudSync?.();
+  </script>
